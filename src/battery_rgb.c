@@ -1,6 +1,16 @@
 /*
  * Copyright (c) 2026
  * SPDX-License-Identifier: MIT
+ *
+ * Dongle-side battery / output indicator.
+ *
+ * With a 3-pixel WS2812 chain:
+ *   pixel 0 -> left half battery (red/orange/green, blinks below 20%)
+ *   pixel 1 -> right half battery (same rules)
+ *   pixel 2 -> output status (green USB, blue BLE connected, red otherwise)
+ *
+ * 2 pixels: left/right battery only. 1 pixel: the lower of the two halves.
+ * Rendering is event driven; the only timer is the low-battery blink.
  */
 
 #include <string.h>
@@ -12,8 +22,12 @@
 #include <zephyr/logging/log.h>
 
 #include <zmk/ble.h>
+#include <zmk/endpoints.h>
 #include <zmk/event_manager.h>
 #include <zmk/events/battery_state_changed.h>
+#include <zmk/events/endpoint_changed.h>
+#include <zmk/events/usb_conn_state_changed.h>
+#include <zmk/usb.h>
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
@@ -23,49 +37,55 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 BUILD_ASSERT(DT_PROP(BATTERY_RGB_NODE, chain_length) <= MAX_LEDS,
              "battery_rgb supports at most 8 pixels");
 
-/* Battery level per peripheral (0-100). Updated by the battery-state event. */
+#define BLINK_PERIOD_MS 500
+#define LOW_THRESHOLD 20
+
 static uint8_t battery_levels[ZMK_SPLIT_BLE_PERIPHERAL_COUNT];
 static bool battery_reported[ZMK_SPLIT_BLE_PERIPHERAL_COUNT];
 
-static void battery_rgb_work_cb(struct k_work *work);
-static K_WORK_DEFINE(battery_rgb_work, battery_rgb_work_cb);
+static struct k_work_delayable render_work;
+static bool blink_phase = true;
 
-static int battery_rgb_battery_cb(const zmk_event_t *eh) {
-    const struct zmk_peripheral_battery_state_changed *ev =
-        as_zmk_peripheral_battery_state_changed(eh);
-    if (ev && ev->source < ZMK_SPLIT_BLE_PERIPHERAL_COUNT) {
-        battery_levels[ev->source] = ev->state_of_charge;
-        battery_reported[ev->source] = true;
-        k_work_submit(&battery_rgb_work);
-    }
-    return 0;
+static struct led_rgb scaled(struct led_rgb c) {
+    c.r = (uint8_t)((uint16_t)c.r * CONFIG_ZMK_BATTERY_RGB_BRIGHTNESS / 255);
+    c.g = (uint8_t)((uint16_t)c.g * CONFIG_ZMK_BATTERY_RGB_BRIGHTNESS / 255);
+    c.b = (uint8_t)((uint16_t)c.b * CONFIG_ZMK_BATTERY_RGB_BRIGHTNESS / 255);
+    return c;
 }
 
-ZMK_LISTENER(battery_rgb_battery, battery_rgb_battery_cb);
-ZMK_SUBSCRIPTION(battery_rgb_battery, zmk_peripheral_battery_state_changed);
-
-/* Three coarse buckets; no gradients, this is just an indicator. */
 static struct led_rgb color_for_level(uint8_t level) {
-    if (level < 20) {
-        return (struct led_rgb){.r = 255};
+    if (level < LOW_THRESHOLD) {
+        return scaled((struct led_rgb){.r = 255});
     }
     if (level < 50) {
-        return (struct led_rgb){.r = 255, .g = 128};
+        return scaled((struct led_rgb){.r = 255, .g = 128});
     }
-    return (struct led_rgb){.g = 255};
+    return scaled((struct led_rgb){.g = 255});
 }
 
-static bool any_reported(void) {
-    for (int i = 0; i < ZMK_SPLIT_BLE_PERIPHERAL_COUNT; i++) {
-        if (battery_reported[i]) {
-            return true;
-        }
+static struct led_rgb status_color(void) {
+    struct zmk_endpoint_instance ep = zmk_endpoint_get_selected();
+
+    if (ep.transport == ZMK_TRANSPORT_USB && zmk_usb_is_powered()) {
+        return scaled((struct led_rgb){.g = 255});
     }
-    return false;
+    if (ep.transport == ZMK_TRANSPORT_BLE && zmk_ble_active_profile_is_connected()) {
+        return scaled((struct led_rgb){.b = 255});
+    }
+    return scaled((struct led_rgb){.r = 255});
 }
 
-static uint8_t min_battery_level(void) {
+static bool source_level(int index, uint8_t *level) {
+    if (index < 0 || index >= ZMK_SPLIT_BLE_PERIPHERAL_COUNT || !battery_reported[index]) {
+        return false;
+    }
+    *level = battery_levels[index];
+    return true;
+}
+
+static uint8_t min_reported_level(void) {
     uint8_t min = 100;
+
     for (int i = 0; i < ZMK_SPLIT_BLE_PERIPHERAL_COUNT; i++) {
         if (battery_reported[i] && battery_levels[i] < min) {
             min = battery_levels[i];
@@ -74,44 +94,96 @@ static uint8_t min_battery_level(void) {
     return min;
 }
 
-static void battery_rgb_work_cb(struct k_work *work) {
+static bool battery_pixel(struct led_rgb *pixel, int source) {
+    uint8_t level;
+
+    if (!source_level(source, &level)) {
+        *pixel = (struct led_rgb){0};
+        return false;
+    }
+
+    if (level < LOW_THRESHOLD && !blink_phase) {
+        *pixel = (struct led_rgb){0};
+    } else {
+        *pixel = color_for_level(level);
+    }
+
+    return level < LOW_THRESHOLD;
+}
+
+static void render_work_cb(struct k_work *work) {
     ARG_UNUSED(work);
 
     const struct device *led = DEVICE_DT_GET(BATTERY_RGB_NODE);
-    static bool ready_checked;
-    static struct led_rgb pixels[MAX_LEDS];
-    static int errors;
+    const uint8_t chain = DT_PROP(BATTERY_RGB_NODE, chain_length);
+    struct led_rgb pixels[MAX_LEDS] = {0};
+    bool blink = false;
 
-    if (!ready_checked) {
-        if (!device_is_ready(led)) {
-            LOG_ERR("battery_rgb device is not ready");
-            return;
-        }
-        ready_checked = true;
+    if (!device_is_ready(led)) {
+        LOG_ERR("battery_rgb device is not ready");
+        return;
     }
 
-    const uint8_t chain = DT_PROP(BATTERY_RGB_NODE, chain_length);
-
-    memset(pixels, 0, sizeof(pixels));
-
-    if (any_reported()) {
-        uint8_t level = min_battery_level();
-        struct led_rgb color = color_for_level(level);
-        uint8_t lit = (uint8_t)((level * chain + 99) / 100);
-
-        if (lit == 0 && level > 0) {
-            lit = 1;
-        }
-
-        for (uint8_t i = 0; i < chain && i < lit; i++) {
-            pixels[i] = color;
-        }
+    if (chain >= 3) {
+        blink |= battery_pixel(&pixels[0], CONFIG_ZMK_BATTERY_RGB_LEFT_SOURCE);
+        blink |= battery_pixel(&pixels[1], CONFIG_ZMK_BATTERY_RGB_RIGHT_SOURCE);
+        pixels[2] = status_color();
+    } else if (chain == 2) {
+        blink |= battery_pixel(&pixels[0], CONFIG_ZMK_BATTERY_RGB_LEFT_SOURCE);
+        blink |= battery_pixel(&pixels[1], CONFIG_ZMK_BATTERY_RGB_RIGHT_SOURCE);
+    } else {
+        uint8_t level = min_reported_level();
+        pixels[0] = level < LOW_THRESHOLD && !blink_phase ? (struct led_rgb){0}
+                                                         : color_for_level(level);
+        blink = level < LOW_THRESHOLD;
     }
 
     int err = led_strip_update_rgb(led, pixels, chain);
-    if (err != 0 && errors++ < 3) {
+    if (err != 0) {
         LOG_ERR("led_strip_update_rgb failed: %d", err);
+    }
+
+    if (blink) {
+        blink_phase = !blink_phase;
+        k_work_reschedule(&render_work, K_MSEC(BLINK_PERIOD_MS));
+    } else {
+        blink_phase = true;
     }
 }
 
+static void schedule_render(void) {
+    k_work_reschedule(&render_work, K_NO_WAIT);
+}
 
+static int battery_rgb_battery_cb(const zmk_event_t *eh) {
+    const struct zmk_peripheral_battery_state_changed *ev =
+        as_zmk_peripheral_battery_state_changed(eh);
+
+    if (ev && ev->source < ZMK_SPLIT_BLE_PERIPHERAL_COUNT) {
+        battery_levels[ev->source] = ev->state_of_charge;
+        battery_reported[ev->source] = true;
+        schedule_render();
+    }
+    return 0;
+}
+
+static int battery_rgb_endpoint_cb(const zmk_event_t *eh) {
+    ARG_UNUSED(eh);
+    schedule_render();
+    return 0;
+}
+
+ZMK_LISTENER(battery_rgb_battery, battery_rgb_battery_cb);
+ZMK_SUBSCRIPTION(battery_rgb_battery, zmk_peripheral_battery_state_changed);
+
+ZMK_LISTENER(battery_rgb_endpoint, battery_rgb_endpoint_cb);
+ZMK_SUBSCRIPTION(battery_rgb_endpoint, zmk_endpoint_changed);
+ZMK_SUBSCRIPTION(battery_rgb_endpoint, zmk_usb_conn_state_changed);
+
+static int battery_rgb_init(void) {
+    k_work_init_delayable(&render_work, render_work_cb);
+    schedule_render();
+    return 0;
+}
+
+SYS_INIT(battery_rgb_init, APPLICATION, CONFIG_APPLICATION_INIT_PRIORITY);

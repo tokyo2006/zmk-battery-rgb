@@ -1,10 +1,33 @@
 config ZMK_BATTERY_RGB
-    bool "Battery level RGB LED indicator"
+    bool "Battery / output indicator on a WS2812 strip"
     select LED_STRIP
     select WS2812_STRIP
     help
-      Drive a WS2812 strip (1..8 pixels, DT chain-length) to show the
-      minimum battery level reported by the split peripherals: the number
-      of lit pixels is the level (1/3 increments) and the colour is red
-      below 20%, orange below 50%, green otherwise. Pixels stay off until
-      the first battery report arrives.
+      Show the split halves' battery level and the active output on a WS2812
+      strip (usually on the dongle).
+
+      chain-length >= 3: pixel 0 = left half level, pixel 1 = right half
+      level (red <20%, orange <50%, green otherwise, blinking below 20%),
+      pixel 2 = output status (green USB, blue BLE connected, red otherwise).
+      chain-length 2: the two halves only. chain-length 1: the lower half.
+
+      A pixel stays off until that half reports a level.
+
+config ZMK_BATTERY_RGB_LEFT_SOURCE
+    int "Peripheral index shown on pixel 0"
+    default 0
+    depends on ZMK_BATTERY_RGB
+    help
+      Split peripherals are indexed by connection order, not by side. Swap
+      this with ZMK_BATTERY_RGB_RIGHT_SOURCE if the halves are mirrored.
+
+config ZMK_BATTERY_RGB_RIGHT_SOURCE
+    int "Peripheral index shown on pixel 1"
+    default 1
+    depends on ZMK_BATTERY_RGB
+
+config ZMK_BATTERY_RGB_BRIGHTNESS
+    int "Brightness (0-255)"
+    default 64
+    range 0 255
+    depends on ZMK_BATTERY_RGB
