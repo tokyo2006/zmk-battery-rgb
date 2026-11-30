@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: MIT
  */
 
+#include <string.h>
+
 #include <zephyr/kernel.h>
 #include <zephyr/device.h>
 #include <zephyr/drivers/led_strip.h>
@@ -16,17 +18,22 @@
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
 #define BATTERY_RGB_NODE DT_NODELABEL(battery_rgb)
-#define LOW_BATTERY_THRESHOLD 20
 #define UPDATE_PERIOD_MS 500
+#define MAX_LEDS 8
+
+BUILD_ASSERT(DT_PROP(BATTERY_RGB_NODE, chain_length) <= MAX_LEDS,
+             "battery_rgb supports at most 8 pixels");
 
 /* Battery level per peripheral (0-100). Updated by the battery-state event. */
 static uint8_t battery_levels[ZMK_SPLIT_BLE_PERIPHERAL_COUNT];
+static bool battery_reported[ZMK_SPLIT_BLE_PERIPHERAL_COUNT];
 
 static int battery_rgb_battery_cb(const zmk_event_t *eh) {
     const struct zmk_peripheral_battery_state_changed *ev =
         as_zmk_peripheral_battery_state_changed(eh);
     if (ev && ev->source < ZMK_SPLIT_BLE_PERIPHERAL_COUNT) {
         battery_levels[ev->source] = ev->state_of_charge;
+        battery_reported[ev->source] = true;
     }
     return 0;
 }
@@ -34,28 +41,30 @@ static int battery_rgb_battery_cb(const zmk_event_t *eh) {
 ZMK_LISTENER(battery_rgb_battery, battery_rgb_battery_cb);
 ZMK_SUBSCRIPTION(battery_rgb_battery, zmk_peripheral_battery_state_changed);
 
-/* Linear HSV hue 0deg (red) .. 120deg (green); 50% -> 60deg (orange/yellow). */
+/* Three coarse buckets; no gradients, this is just an indicator. */
 static struct led_rgb color_for_level(uint8_t level) {
-    uint16_t hue = (uint16_t)level * 120 / 100;
-    struct led_rgb color = {0};
-
-    if (hue < 60) {
-        color.r = 255;
-        color.g = (uint8_t)(255 * hue / 60);
-        color.b = 0;
-    } else {
-        color.r = (uint8_t)(255 * (120 - hue) / 60);
-        color.g = 255;
-        color.b = 0;
+    if (level < 20) {
+        return (struct led_rgb){.r = 255};
     }
+    if (level < 50) {
+        return (struct led_rgb){.r = 255, .g = 128};
+    }
+    return (struct led_rgb){.g = 255};
+}
 
-    return color;
+static bool any_reported(void) {
+    for (int i = 0; i < ZMK_SPLIT_BLE_PERIPHERAL_COUNT; i++) {
+        if (battery_reported[i]) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static uint8_t min_battery_level(void) {
     uint8_t min = 100;
     for (int i = 0; i < ZMK_SPLIT_BLE_PERIPHERAL_COUNT; i++) {
-        if (battery_levels[i] < min) {
+        if (battery_reported[i] && battery_levels[i] < min) {
             min = battery_levels[i];
         }
     }
@@ -73,26 +82,29 @@ static void battery_rgb_thread(void *a, void *b, void *c) {
         return;
     }
 
-    const struct led_rgb off = {0};
-    bool led_on = true;
+    const uint8_t chain = DT_PROP(BATTERY_RGB_NODE, chain_length);
+    struct led_rgb pixels[MAX_LEDS];
+    int errors = 0;
 
     while (true) {
-        uint8_t battery = min_battery_level();
-        struct led_rgb color = color_for_level(battery);
+        memset(pixels, 0, sizeof(pixels));
 
-        if (battery < LOW_BATTERY_THRESHOLD) {
-            led_on = !led_on;
-        } else {
-            led_on = true;
+        if (any_reported()) {
+            uint8_t level = min_battery_level();
+            struct led_rgb color = color_for_level(level);
+            uint8_t lit = (uint8_t)((level * chain + 99) / 100);
+
+            if (lit == 0 && level > 0) {
+                lit = 1;
+            }
+
+            for (uint8_t i = 0; i < chain && i < lit; i++) {
+                pixels[i] = color;
+            }
         }
 
-        int err;
-        if (led_on) {
-            err = led_strip_update_rgb(led, &color, 1);
-        } else {
-            err = led_strip_update_rgb(led, (struct led_rgb *)&off, 1);
-        }
-        if (err != 0) {
+        int err = led_strip_update_rgb(led, pixels, chain);
+        if (err != 0 && errors++ < 3) {
             LOG_ERR("led_strip_update_rgb failed: %d", err);
         }
 

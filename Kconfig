@@ -3,6 +3,8 @@ config ZMK_BATTERY_RGB
     select LED_STRIP
     select WS2812_STRIP
     help
-      Drive a single WS2812 LED to show the minimum battery level of the
-      split keyboard's peripherals. Red at 0%, orange at 50%, green at
-      100% (linear HSV hue). Blinks below 20%.
+      Drive a WS2812 strip (1..8 pixels, DT chain-length) to show the
+      minimum battery level reported by the split peripherals: the number
+      of lit pixels is the level (1/3 increments) and the colour is red
+      below 20%, orange below 50%, green otherwise. Pixels stay off until
+      the first battery report arrives.
