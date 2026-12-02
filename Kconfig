@@ -26,6 +26,11 @@ config ZMK_BATTERY_RGB_RIGHT_SOURCE
     default 1
     depends on ZMK_BATTERY_RGB
 
+config ZMK_BATTERY_RGB_SWEEP
+    bool "Write red/green/blue to battery_rgb_a/_b/_c at boot (pin finder)"
+    default n
+    depends on ZMK_BATTERY_RGB
+
 config ZMK_BATTERY_RGB_SELFTEST
     bool "Light every pixel white for 3 s after boot (wiring check)"
     default n

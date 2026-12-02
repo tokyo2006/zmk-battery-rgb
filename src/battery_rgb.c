@@ -193,7 +193,36 @@ static void selftest_work_cb(struct k_work *work) {
 static K_WORK_DELAYABLE_DEFINE(selftest_work, selftest_work_cb);
 #endif
 
+#if IS_ENABLED(CONFIG_ZMK_BATTERY_RGB_SWEEP)
+static void sweep_pin(const struct device *dev, struct led_rgb color) {
+    struct led_rgb px[MAX_LEDS] = {0};
+    uint8_t chain = 3;
+
+    if (!device_is_ready(dev)) {
+        LOG_ERR("sweep: device not ready");
+        return;
+    }
+    for (uint8_t i = 0; i < chain; i++) {
+        px[i] = color;
+    }
+    LOG_INF("sweep: write err=%d", led_strip_update_rgb(dev, px, chain));
+}
+
+static int battery_rgb_sweep_init(void) {
+    sweep_pin(DEVICE_DT_GET(DT_NODELABEL(battery_rgb_a)), (struct led_rgb){.r = 255});
+    sweep_pin(DEVICE_DT_GET(DT_NODELABEL(battery_rgb_b)), (struct led_rgb){.g = 255});
+    sweep_pin(DEVICE_DT_GET(DT_NODELABEL(battery_rgb_c)), (struct led_rgb){.b = 255});
+    return 0;
+}
+
+SYS_INIT(battery_rgb_sweep_init, APPLICATION, CONFIG_APPLICATION_INIT_PRIORITY);
+#endif
+
 static int battery_rgb_init(void) {
+#if IS_ENABLED(CONFIG_ZMK_BATTERY_RGB_SWEEP)
+    /* Pin-finder mode: leave the sweep colours untouched. */
+    return 0;
+#endif
     k_work_init_delayable(&render_work, render_work_cb);
 
 #if IS_ENABLED(CONFIG_ZMK_BATTERY_RGB_SELFTEST)
