@@ -202,13 +202,13 @@ static int battery_rgb_init(void) {
     struct led_rgb white[MAX_LEDS] = {0};
 
     if (device_is_ready(led)) {
-        struct led_rgb on = scaled((struct led_rgb){.r = 255, .g = 255, .b = 255});
+        struct led_rgb on = scaled((struct led_rgb){.g = 255});
         for (uint8_t i = 0; i < chain; i++) {
             white[i] = on;
         }
         int err = led_strip_update_rgb(led, white, chain);
         LOG_INF("selftest: chain=%u white err=%d", chain, err);
-        k_work_reschedule(&selftest_work, K_SECONDS(3));
+        k_work_reschedule(&selftest_work, K_SECONDS(10));
     } else {
         LOG_ERR("selftest: battery_rgb device not ready");
     }
