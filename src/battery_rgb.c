@@ -131,11 +131,13 @@ static void render_work_cb(struct k_work *work) {
     } else if (chain == 2) {
         blink |= battery_pixel(&pixels[0], CONFIG_ZMK_BATTERY_RGB_LEFT_SOURCE);
         blink |= battery_pixel(&pixels[1], CONFIG_ZMK_BATTERY_RGB_RIGHT_SOURCE);
-    } else {
+    } else if (any_reported()) {
         uint8_t level = min_reported_level();
         pixels[0] = level < LOW_THRESHOLD && !blink_phase ? (struct led_rgb){0}
                                                          : color_for_level(level);
         blink = level < LOW_THRESHOLD;
+    } else {
+        pixels[0] = (struct led_rgb){0};
     }
 
     int err = led_strip_update_rgb(led, pixels, chain);
