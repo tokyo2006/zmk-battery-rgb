@@ -185,8 +185,34 @@ ZMK_SUBSCRIPTION(battery_rgb_endpoint, zmk_endpoint_changed);
 ZMK_SUBSCRIPTION(battery_rgb_endpoint, zmk_usb_conn_state_changed);
 
 #if IS_ENABLED(CONFIG_ZMK_BATTERY_RGB_SELFTEST)
+static uint8_t selftest_left;
+
+static void selftest_write_green(void) {
+    const struct device *led = DEVICE_DT_GET(BATTERY_RGB_NODE);
+    const uint8_t chain = DT_PROP(BATTERY_RGB_NODE, chain_length);
+    struct led_rgb px[MAX_LEDS] = {0};
+
+    if (!device_is_ready(led)) {
+        return;
+    }
+
+    struct led_rgb on = scaled((struct led_rgb){.g = 200});
+    for (uint8_t i = 0; i < chain; i++) {
+        px[i] = on;
+    }
+    LOG_INF("selftest: green err=%d", led_strip_update_rgb(led, px, chain));
+}
+
 static void selftest_work_cb(struct k_work *work) {
     ARG_UNUSED(work);
+
+    if (selftest_left > 0) {
+        selftest_left--;
+        selftest_write_green();
+        k_work_reschedule(&selftest_work, K_SECONDS(1));
+        return;
+    }
+
     schedule_render();
 }
 
@@ -227,21 +253,8 @@ static int battery_rgb_init(void) {
     k_work_init_delayable(&render_work, render_work_cb);
 
 #if IS_ENABLED(CONFIG_ZMK_BATTERY_RGB_SELFTEST)
-    const struct device *led = DEVICE_DT_GET(BATTERY_RGB_NODE);
-    const uint8_t chain = DT_PROP(BATTERY_RGB_NODE, chain_length);
-    struct led_rgb white[MAX_LEDS] = {0};
-
-    if (device_is_ready(led)) {
-        struct led_rgb on = scaled((struct led_rgb){.g = 255});
-        for (uint8_t i = 0; i < chain; i++) {
-            white[i] = on;
-        }
-        int err = led_strip_update_rgb(led, white, chain);
-        LOG_INF("selftest: chain=%u white err=%d", chain, err);
-        k_work_reschedule(&selftest_work, K_SECONDS(10));
-    } else {
-        LOG_ERR("selftest: battery_rgb device not ready");
-    }
+    selftest_left = 12;
+    k_work_reschedule(&selftest_work, K_SECONDS(2));
 #else
     schedule_render();
 #endif
