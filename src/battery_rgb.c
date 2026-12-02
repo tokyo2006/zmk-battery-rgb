@@ -209,7 +209,7 @@ static void selftest_write_green(void) {
         return;
     }
 
-    struct led_rgb on = scaled((struct led_rgb){.g = 200});
+    struct led_rgb on = (struct led_rgb){.r = 255};
     for (uint8_t i = 0; i < chain; i++) {
         px[i] = on;
     }
@@ -219,14 +219,9 @@ static void selftest_write_green(void) {
 static void selftest_work_cb(struct k_work *work) {
     ARG_UNUSED(work);
 
-    if (selftest_left > 0) {
-        selftest_left--;
-        selftest_write_green();
-        k_work_reschedule(&selftest_work, K_SECONDS(1));
-        return;
-    }
-
-    schedule_render();
+    /* Hold bright red forever so the hardware path is unambiguous. */
+    selftest_write_green();
+    k_work_reschedule(&selftest_work, K_SECONDS(1));
 }
 #endif
 
