@@ -186,6 +186,8 @@ ZMK_SUBSCRIPTION(battery_rgb_endpoint, zmk_usb_conn_state_changed);
 
 #if IS_ENABLED(CONFIG_ZMK_BATTERY_RGB_SELFTEST)
 static uint8_t selftest_left;
+static void selftest_work_cb(struct k_work *work);
+static K_WORK_DELAYABLE_DEFINE(selftest_work, selftest_work_cb);
 
 static void selftest_write_green(void) {
     const struct device *led = DEVICE_DT_GET(BATTERY_RGB_NODE);
@@ -215,8 +217,6 @@ static void selftest_work_cb(struct k_work *work) {
 
     schedule_render();
 }
-
-static K_WORK_DELAYABLE_DEFINE(selftest_work, selftest_work_cb);
 #endif
 
 #if IS_ENABLED(CONFIG_ZMK_BATTERY_RGB_SWEEP)
