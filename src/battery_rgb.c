@@ -107,7 +107,8 @@ static bool battery_pixel(struct led_rgb *pixel, int source) {
     uint8_t level;
 
     if (!source_level(source, &level)) {
-        *pixel = (struct led_rgb){0};
+        /* Unknown: dim white, distinct from the red/orange/green levels. */
+        *pixel = (struct led_rgb){.r = 24, .g = 24, .b = 24};
         return false;
     }
 
@@ -158,7 +159,7 @@ static void render_work_cb(struct k_work *work) {
                                                          : color_for_level(level);
         blink = level < LOW_THRESHOLD;
     } else {
-        pixels[0] = (struct led_rgb){0};
+        pixels[0] = (struct led_rgb){.r = 24, .g = 24, .b = 24};
     }
 #endif
 
