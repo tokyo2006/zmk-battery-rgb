@@ -133,6 +133,18 @@ static void render_work_cb(struct k_work *work) {
         return;
     }
 
+#if IS_ENABLED(CONFIG_ZMK_BATTERY_RGB_DEMO)
+    {
+        static const uint8_t demo_levels[] = {100, 40, 10};
+        uint8_t idx = (uint8_t)((k_uptime_get_32() / 4000) % 3);
+        uint8_t level = demo_levels[idx];
+
+        pixels[0] = level < LOW_THRESHOLD && !blink_phase ? (struct led_rgb){0}
+                                                         : color_for_level(level);
+        blink = level < LOW_THRESHOLD;
+        k_work_reschedule(&render_work, K_MSEC(BLINK_PERIOD_MS));
+    }
+#else
     if (chain >= 3) {
         blink |= battery_pixel(&pixels[0], CONFIG_ZMK_BATTERY_RGB_LEFT_SOURCE);
         blink |= battery_pixel(&pixels[1], CONFIG_ZMK_BATTERY_RGB_RIGHT_SOURCE);
@@ -148,6 +160,7 @@ static void render_work_cb(struct k_work *work) {
     } else {
         pixels[0] = (struct led_rgb){0};
     }
+#endif
 
     int err = led_strip_update_rgb(led, pixels, chain);
     if (err != 0) {
