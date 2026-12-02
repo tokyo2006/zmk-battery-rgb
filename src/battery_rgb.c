@@ -141,6 +141,10 @@ static void render_work_cb(struct k_work *work) {
     int err = led_strip_update_rgb(led, pixels, chain);
     if (err != 0) {
         LOG_ERR("led_strip_update_rgb failed: %d", err);
+    } else {
+        LOG_INF("render: chain=%u p0=%u/%u/%u p1=%u/%u/%u err=%d", chain,
+                pixels[0].r, pixels[0].g, pixels[0].b, chain > 1 ? pixels[1].r : 0,
+                chain > 1 ? pixels[1].g : 0, chain > 1 ? pixels[1].b : 0, err);
     }
 
     if (blink) {
@@ -202,8 +206,11 @@ static int battery_rgb_init(void) {
         for (uint8_t i = 0; i < chain; i++) {
             white[i] = on;
         }
-        (void)led_strip_update_rgb(led, white, chain);
+        int err = led_strip_update_rgb(led, white, chain);
+        LOG_INF("selftest: chain=%u white err=%d", chain, err);
         k_work_reschedule(&selftest_work, K_SECONDS(3));
+    } else {
+        LOG_ERR("selftest: battery_rgb device not ready");
     }
 #else
     schedule_render();
