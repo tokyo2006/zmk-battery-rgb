@@ -180,9 +180,34 @@ ZMK_LISTENER(battery_rgb_endpoint, battery_rgb_endpoint_cb);
 ZMK_SUBSCRIPTION(battery_rgb_endpoint, zmk_endpoint_changed);
 ZMK_SUBSCRIPTION(battery_rgb_endpoint, zmk_usb_conn_state_changed);
 
+#if IS_ENABLED(CONFIG_ZMK_BATTERY_RGB_SELFTEST)
+static void selftest_work_cb(struct k_work *work) {
+    ARG_UNUSED(work);
+    schedule_render();
+}
+
+static K_WORK_DELAYABLE_DEFINE(selftest_work, selftest_work_cb);
+#endif
+
 static int battery_rgb_init(void) {
     k_work_init_delayable(&render_work, render_work_cb);
+
+#if IS_ENABLED(CONFIG_ZMK_BATTERY_RGB_SELFTEST)
+    const struct device *led = DEVICE_DT_GET(BATTERY_RGB_NODE);
+    const uint8_t chain = DT_PROP(BATTERY_RGB_NODE, chain_length);
+    struct led_rgb white[MAX_LEDS] = {0};
+
+    if (device_is_ready(led)) {
+        struct led_rgb on = scaled((struct led_rgb){.r = 255, .g = 255, .b = 255});
+        for (uint8_t i = 0; i < chain; i++) {
+            white[i] = on;
+        }
+        (void)led_strip_update_rgb(led, white, chain);
+        k_work_reschedule(&selftest_work, K_SECONDS(3));
+    }
+#else
     schedule_render();
+#endif
     return 0;
 }
 
