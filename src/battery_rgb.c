@@ -83,6 +83,15 @@ static bool source_level(int index, uint8_t *level) {
     return true;
 }
 
+static bool any_reported(void) {
+    for (int i = 0; i < ZMK_SPLIT_BLE_PERIPHERAL_COUNT; i++) {
+        if (battery_reported[i]) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static uint8_t min_reported_level(void) {
     uint8_t min = 100;
 
