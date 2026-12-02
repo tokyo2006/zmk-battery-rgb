@@ -209,7 +209,8 @@ static void sweep_pin(const struct device *dev, struct led_rgb color) {
 }
 
 static int battery_rgb_sweep_init(void) {
-    sweep_pin(DEVICE_DT_GET(DT_NODELABEL(battery_rgb_a)), (struct led_rgb){.r = 255});
+    /* magenta = P0.06 (red is the LEDs' idle state, so use a distinct hue) */
+    sweep_pin(DEVICE_DT_GET(DT_NODELABEL(battery_rgb_a)), (struct led_rgb){.r = 255, .b = 255});
     sweep_pin(DEVICE_DT_GET(DT_NODELABEL(battery_rgb_b)), (struct led_rgb){.g = 255});
     sweep_pin(DEVICE_DT_GET(DT_NODELABEL(battery_rgb_c)), (struct led_rgb){.b = 255});
     return 0;
