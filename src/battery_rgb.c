@@ -45,6 +45,8 @@ static bool battery_reported[ZMK_SPLIT_BLE_PERIPHERAL_COUNT];
 
 static struct k_work_delayable render_work;
 static bool blink_phase = true;
+static uint8_t breath_level = 8;
+static int8_t breath_dir = 1;
 
 static struct led_rgb scaled(struct led_rgb c) {
     c.r = (uint8_t)((uint16_t)c.r * CONFIG_ZMK_BATTERY_RGB_BRIGHTNESS / 255);
@@ -107,8 +109,8 @@ static bool battery_pixel(struct led_rgb *pixel, int source) {
     uint8_t level;
 
     if (!source_level(source, &level)) {
-        /* Unknown / no report yet: yellow. */
-        *pixel = scaled((struct led_rgb){.r = 255, .g = 255});
+        /* Unknown / no report yet: yellow, breathing. */
+        *pixel = (struct led_rgb){.r = breath_level, .g = breath_level};
         return false;
     }
 
@@ -128,6 +130,7 @@ static void render_work_cb(struct k_work *work) {
     const uint8_t chain = DT_PROP(BATTERY_RGB_NODE, chain_length);
     struct led_rgb pixels[MAX_LEDS] = {0};
     bool blink = false;
+    bool breathe = false;
 
     if (!device_is_ready(led)) {
         LOG_ERR("battery_rgb device is not ready");
@@ -159,7 +162,8 @@ static void render_work_cb(struct k_work *work) {
                                                          : color_for_level(level);
         blink = level < LOW_THRESHOLD;
     } else {
-        pixels[0] = scaled((struct led_rgb){.r = 255, .g = 255});
+        pixels[0] = (struct led_rgb){.r = breath_level, .g = breath_level};
+        breathe = true;
     }
 #endif
 
@@ -175,6 +179,14 @@ static void render_work_cb(struct k_work *work) {
     if (blink) {
         blink_phase = !blink_phase;
         k_work_reschedule(&render_work, K_MSEC(BLINK_PERIOD_MS));
+    } else if (breathe) {
+        if (breath_dir > 0 && breath_level >= 88) {
+            breath_dir = -1;
+        } else if (breath_dir < 0 && breath_level <= 6) {
+            breath_dir = 1;
+        }
+        breath_level = (uint8_t)((int)breath_level + breath_dir * 4);
+        k_work_reschedule(&render_work, K_MSEC(40));
     } else {
         blink_phase = true;
     }
